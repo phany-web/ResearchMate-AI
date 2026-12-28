@@ -23,4 +23,4 @@ COPY --from=frontend /app/public/build /app/public/build
 RUN touch .env && mkdir -p storage/app/private storage/framework/cache/data storage/framework/sessions storage/framework/views storage/framework/testing storage/logs bootstrap/cache && chown -R www-data:www-data storage bootstrap/cache && chmod 0700 storage/app/private
 USER www-data
 EXPOSE 8000
-CMD ["php", "artisan", "serve", "--host=0.0.0.0", "--port=8000"]
+CMD ["php", "artisan", "serve", "--host=0.0.0.0", "--port=8000", "--no-reload"]

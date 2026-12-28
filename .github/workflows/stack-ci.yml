@@ -91,8 +91,11 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          echo 'Checking GET /up'
           curl --fail --silent --show-error --max-time 15 --output /dev/null http://127.0.0.1:8080/up
+          echo 'Checking GET /'
           curl --fail --silent --show-error --max-time 15 --output /tmp/researchmate-home.html http://127.0.0.1:8080/
+          echo 'Checking GET /login'
           curl --fail --silent --show-error --max-time 15 --output /dev/null http://127.0.0.1:8080/login
           status=$(curl --silent --show-error --max-time 15 --output /dev/null --write-out '%{http_code}' -H 'Accept: application/json' http://127.0.0.1:8080/api/projects)
           test "$status" = 401
@@ -156,14 +159,18 @@ jobs:
           test "$result" = synthetic-ci-data
           docker compose --env-file .env.compose exec -T web sh -ec 'test "$(cat storage/app/private/stack-ci-probe.txt)" = synthetic-ci-data'
           test "$(docker compose --env-file .env.compose exec -T redis sh -ec 'REDISCLI_AUTH="$REDIS_PASSWORD" redis-cli GET stack-ci-probe')" = synthetic-ci-data
-          docker compose --env-file .env.compose exec -T web php artisan researchmate:infra-ready
+          timeout 30s docker compose --env-file .env.compose exec -T web php artisan researchmate:infra-ready
           echo 'PostgreSQL, private file and Redis volumes persisted across recreation.'
 
       - name: Safe failure diagnostics
         if: failure()
         shell: bash
         run: |
-          if [[ -f .env.compose ]]; then docker compose --env-file .env.compose ps --all || true; fi
+          if [[ -f .env.compose ]]; then
+            docker compose --env-file .env.compose ps --all || true
+            # Report exception class names only. Never print exception messages, environment or raw logs.
+            docker compose --env-file .env.compose exec -T web sh -c 'if test -f storage/logs/laravel.log; then grep -oE "[A-Za-z_][A-Za-z0-9_]*Exception" storage/logs/laravel.log | sort -u | tail -10; fi' || true
+          fi
 
       - name: Remove isolated CI stack and credentials
         if: always()
