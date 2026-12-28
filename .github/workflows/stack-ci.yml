@@ -1,0 +1,177 @@
+name: Real Compose stack checks
+on:
+  push:
+    paths:
+      - 'compose.yaml'
+      - '.env.compose.example'
+      - 'infra/**'
+      - 'apps/web/**'
+      - 'apps/ai-service/**'
+      - '.github/workflows/stack-ci.yml'
+  pull_request:
+    paths:
+      - 'compose.yaml'
+      - '.env.compose.example'
+      - 'infra/**'
+      - 'apps/web/**'
+      - 'apps/ai-service/**'
+      - '.github/workflows/stack-ci.yml'
+permissions:
+  contents: read
+jobs:
+  stack:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      COMPOSE_PROJECT_NAME: researchmate-ci-${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Generate isolated ephemeral configuration
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          key="base64:$(openssl rand -base64 32)"
+          db="$(openssl rand -hex 32)"
+          redis="$(openssl rand -hex 32)"
+          ai="$(openssl rand -hex 32)"
+          for secret in "$key" "$db" "$redis" "$ai"; do
+            echo "::add-mask::$secret"
+          done
+          printf 'WEB_PORT=8080\nAPP_KEY=%s\nDB_PASSWORD=%s\nREDIS_PASSWORD=%s\nAI_SERVICE_TOKEN=%s\n' "$key" "$db" "$redis" "$ai" > .env.compose
+
+      - name: Validate network and port scope
+        run: |
+          docker compose version
+          docker compose --env-file .env.compose config --quiet
+          docker compose --env-file .env.compose config --format json | python3 -c '
+          import json, sys
+          cfg=json.load(sys.stdin)
+          for name in ("db","redis","ai"):
+              assert not cfg["services"][name].get("ports"), name
+          ports=cfg["services"]["web"]["ports"]
+          assert len(ports)==1 and ports[0]["host_ip"]=="127.0.0.1" and str(ports[0]["published"])=="8080" and str(ports[0]["target"])=="8000"
+          assert cfg["networks"]["backend"]["internal"]
+          assert list(cfg["services"]["ai"]["networks"])==["backend"]
+          print("Only loopback web published; private backend validated.")'
+
+      - name: Build locked images and start dependencies
+        run: |
+          timeout 20m docker compose --env-file .env.compose build
+          timeout 5m docker compose --env-file .env.compose up -d --wait --wait-timeout 240 db redis ai
+
+      - name: Fresh PostgreSQL migrations and verify vector
+        shell: bash
+        run: |
+          set -euo pipefail
+          timeout 120s docker compose --env-file .env.compose run --rm --no-deps web php artisan migrate --force --no-interaction
+          result=$(docker compose --env-file .env.compose exec -T db sh -ec 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -At' <<'SQL'
+          SELECT vector_dims('[0,1]'::vector);
+          SQL
+          )
+          test "$result" = 2
+          echo 'Fresh PostgreSQL migration and pgvector operation verified.'
+
+      - name: Start web and verify live authenticated services
+        shell: bash
+        run: |
+          set -euo pipefail
+          timeout 5m docker compose --env-file .env.compose up -d --wait --wait-timeout 240 web
+          test "$(docker compose --env-file .env.compose exec -T redis sh -ec 'REDISCLI_AUTH="$REDIS_PASSWORD" redis-cli ping')" = PONG
+          timeout 30s docker compose --env-file .env.compose exec -T web php artisan researchmate:infra-ready
+          timeout 30s docker compose --env-file .env.compose exec -T web php artisan researchmate:ai-ready
+          status=0
+          timeout 30s docker compose --env-file .env.compose exec -T -e AI_SERVICE_TOKEN=invalid-test-token-01234567890123456789 web php artisan researchmate:ai-ready || status=$?
+          test "$status" = 1
+
+      - name: Verify public web and built local assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --max-time 15 --output /dev/null http://127.0.0.1:8080/up
+          curl --fail --silent --show-error --max-time 15 --output /tmp/researchmate-home.html http://127.0.0.1:8080/
+          curl --fail --silent --show-error --max-time 15 --output /dev/null http://127.0.0.1:8080/login
+          status=$(curl --silent --show-error --max-time 15 --output /dev/null --write-out '%{http_code}' -H 'Accept: application/json' http://127.0.0.1:8080/api/projects)
+          test "$status" = 401
+          python3 - <<'PY'
+          from html.parser import HTMLParser
+          from urllib.parse import urlsplit
+          from urllib.request import urlopen
+          class Assets(HTMLParser):
+              urls = set()
+              def handle_starttag(self, tag, attrs):
+                  a=dict(attrs)
+                  value=a.get("src") if tag=="script" else a.get("href") if tag=="link" else None
+                  if value:
+                      s=urlsplit(value)
+                      if s.path.startswith("/build/"):
+                          assert s.hostname in (None,"127.0.0.1","localhost")
+                          self.urls.add(s.path)
+          parser=Assets()
+          with open("/tmp/researchmate-home.html", encoding="utf-8") as f:
+              parser.feed(f.read())
+          assert parser.urls, "No built assets in the homepage"
+          for path in parser.urls:
+              with urlopen("http://127.0.0.1:8080"+path, timeout=10) as response:
+                  assert response.status == 200
+          print(f"Verified {len(parser.urls)} local asset responses.")
+          PY
+
+      - name: Run Laravel tests on isolated SQLite
+        run: |
+          timeout 5m docker compose --env-file .env.compose exec -T \
+            -e APP_ENV=testing -e DB_CONNECTION=sqlite -e DB_DATABASE=:memory: -e DB_URL= \
+            -e CACHE_STORE=array -e SESSION_DRIVER=array -e QUEUE_CONNECTION=sync \
+            web php artisan test
+
+      - name: Run Laravel tests on a separate PostgreSQL test database
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker compose --env-file .env.compose exec -T db sh -ec 'createdb -U "$POSTGRES_USER" researchmate_ci_test'
+          timeout 5m docker compose --env-file .env.compose exec -T \
+            -e APP_ENV=testing -e DB_CONNECTION=pgsql -e DB_DATABASE=researchmate_ci_test -e DB_URL= \
+            -e CACHE_STORE=array -e SESSION_DRIVER=array -e QUEUE_CONNECTION=sync \
+            web php artisan test
+
+      - name: Verify volume persistence across container recreation
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker compose --env-file .env.compose exec -T db sh -ec 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"' <<'SQL'
+          CREATE TABLE researchmate_stack_probe (value text NOT NULL);
+          INSERT INTO researchmate_stack_probe VALUES ('synthetic-ci-data');
+          SQL
+          docker compose --env-file .env.compose exec -T web sh -ec 'test -w storage/app/private && printf synthetic-ci-data > storage/app/private/stack-ci-probe.txt'
+          docker compose --env-file .env.compose exec -T redis sh -ec 'REDISCLI_AUTH="$REDIS_PASSWORD" redis-cli SET stack-ci-probe synthetic-ci-data'
+          docker compose --env-file .env.compose down --timeout 20
+          timeout 5m docker compose --env-file .env.compose up -d --wait --wait-timeout 240
+          result=$(docker compose --env-file .env.compose exec -T db sh -ec 'psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -At' <<'SQL'
+          SELECT value FROM researchmate_stack_probe;
+          SQL
+          )
+          test "$result" = synthetic-ci-data
+          docker compose --env-file .env.compose exec -T web sh -ec 'test "$(cat storage/app/private/stack-ci-probe.txt)" = synthetic-ci-data'
+          test "$(docker compose --env-file .env.compose exec -T redis sh -ec 'REDISCLI_AUTH="$REDIS_PASSWORD" redis-cli GET stack-ci-probe')" = synthetic-ci-data
+          docker compose --env-file .env.compose exec -T web php artisan researchmate:infra-ready
+          echo 'PostgreSQL, private file and Redis volumes persisted across recreation.'
+
+      - name: Safe failure diagnostics
+        if: failure()
+        shell: bash
+        run: |
+          if [[ -f .env.compose ]]; then docker compose --env-file .env.compose ps --all || true; fi
+
+      - name: Remove isolated CI stack and credentials
+        if: always()
+        shell: bash
+        run: |
+          if [[ -f .env.compose ]]; then
+            status=0
+            docker compose --env-file .env.compose down --volumes --remove-orphans --timeout 15 || status=$?
+            rm -f .env.compose /tmp/researchmate-home.html
+            exit "$status"
+          fi

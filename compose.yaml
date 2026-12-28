@@ -1,0 +1,94 @@
+name: researchmate
+services:
+  db:
+    image: pgvector/pgvector:pg17
+    environment:
+      POSTGRES_DB: researchmate
+      POSTGRES_USER: researchmate
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?Generate DB_PASSWORD in .env.compose}
+    volumes:
+      - db-data:/var/lib/postgresql/data
+      - ./infra/postgres/01-vector.sql:/docker-entrypoint-initdb.d/01-vector.sql:ro
+    networks: [backend]
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          pg_isready -h 127.0.0.1 -U researchmate -d researchmate &&
+          PGPASSWORD="$$POSTGRES_PASSWORD" psql -h 127.0.0.1 -U researchmate -d researchmate -Atqc "SELECT vector_dims('[0,1]'::vector)" | grep -qx 2
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 10s
+  redis:
+    image: redis:7-alpine
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?Generate REDIS_PASSWORD in .env.compose}
+    command: [sh, -c, 'exec redis-server --appendonly yes --requirepass "$$REDIS_PASSWORD"']
+    volumes:
+      - redis-data:/data
+    networks: [backend]
+    healthcheck:
+      test: [CMD-SHELL, 'REDISCLI_AUTH="$$REDIS_PASSWORD" redis-cli ping | grep -qx PONG']
+      interval: 5s
+      timeout: 3s
+      retries: 20
+  ai:
+    build: ./apps/ai-service
+    init: true
+    environment:
+      AI_SERVICE_TOKEN: ${AI_SERVICE_TOKEN:?Generate AI_SERVICE_TOKEN in .env.compose}
+    networks: [backend]
+    healthcheck:
+      test: [CMD, python, -c, 'import os,urllib.request; urllib.request.urlopen(urllib.request.Request("http://127.0.0.1:8000/internal/ready",headers={"Authorization":"Bearer "+os.environ["AI_SERVICE_TOKEN"]}),timeout=3).close()']
+      interval: 5s
+      timeout: 5s
+      retries: 12
+  web:
+    build: ./apps/web
+    init: true
+    environment:
+      APP_NAME: ResearchMate AI
+      APP_ENV: local
+      APP_DEBUG: 'false'
+      APP_URL: "http://127.0.0.1:${WEB_PORT:-8080}"
+      APP_KEY: ${APP_KEY:?Generate APP_KEY in .env.compose}
+      DB_CONNECTION: pgsql
+      DB_HOST: db
+      DB_PORT: '5432'
+      DB_DATABASE: researchmate
+      DB_USERNAME: researchmate
+      DB_PASSWORD: ${DB_PASSWORD:?Generate DB_PASSWORD in .env.compose}
+      REDIS_CLIENT: phpredis
+      REDIS_HOST: redis
+      REDIS_PORT: '6379'
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?Generate REDIS_PASSWORD in .env.compose}
+      CACHE_STORE: redis
+      SESSION_DRIVER: redis
+      QUEUE_CONNECTION: redis
+      FILESYSTEM_DISK: private
+      MAIL_MAILER: log
+      DOCUMENT_MAX_SIZE_MB: '25'
+      AI_SERVICE_URL: http://ai:8000
+      AI_SERVICE_TOKEN: ${AI_SERVICE_TOKEN:?Generate AI_SERVICE_TOKEN in .env.compose}
+    ports: ["127.0.0.1:${WEB_PORT:-8080}:8000"]
+    networks: [edge, backend]
+    volumes:
+      - private-data:/app/storage/app/private
+    depends_on:
+      db: {condition: service_healthy}
+      redis: {condition: service_healthy}
+      ai: {condition: service_healthy}
+    healthcheck:
+      test: [CMD-SHELL, 'curl -fsS http://127.0.0.1:8000/up >/dev/null']
+      interval: 5s
+      timeout: 5s
+      retries: 12
+volumes:
+  db-data:
+  redis-data:
+  private-data:
+networks:
+  edge: {}
+  backend:
+    internal: true
