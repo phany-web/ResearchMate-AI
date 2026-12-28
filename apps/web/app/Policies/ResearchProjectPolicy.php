@@ -16,7 +16,7 @@ class ResearchProjectPolicy
 
     public function view(User $user, ResearchProject $researchProject): bool
     {
-        return ! $researchProject->trashed() && ($this->isOwner($user, $researchProject)
+        return ! $researchProject->trashed() && $researchProject->status !== 'archived' && ($this->isOwner($user, $researchProject)
             || $this->hasActiveRole($user, $researchProject, self::READ_ROLES));
     }
 
@@ -27,18 +27,18 @@ class ResearchProjectPolicy
 
     public function update(User $user, ResearchProject $researchProject): bool
     {
-        return ! $researchProject->trashed() && ($this->isOwner($user, $researchProject)
+        return ! $researchProject->trashed() && $researchProject->status !== 'archived' && ($this->isOwner($user, $researchProject)
             || $this->hasActiveRole($user, $researchProject, ['editor']));
     }
 
     public function updateCloudConsent(User $user, ResearchProject $researchProject): bool
     {
-        return ! $researchProject->trashed() && $this->isOwner($user, $researchProject);
+        return ! $researchProject->trashed() && $researchProject->status !== 'archived' && $this->isOwner($user, $researchProject);
     }
 
     public function delete(User $user, ResearchProject $researchProject): bool
     {
-        return ! $researchProject->trashed() && $this->isOwner($user, $researchProject);
+        return ! $researchProject->trashed() && $researchProject->status !== 'archived' && $this->isOwner($user, $researchProject);
     }
 
     public function restore(User $user, ResearchProject $researchProject): bool
