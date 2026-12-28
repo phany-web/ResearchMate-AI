@@ -4,77 +4,125 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\ResearchProject;
+use App\Models\Conversation;
+use App\Policies\ResearchProjectPolicy;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 
 class ResearchProjectController extends Controller
 {
-    /**
-     * Display a listing of the resource.
-     */
-    public function index()
+    private const RESPONSE_FIELDS = [
+        'uuid', 'title', 'description', 'topic', 'objectives', 'research_questions',
+        'methodology', 'language', 'status', 'visibility', 'cloud_processing_allowed',
+        'created_at', 'updated_at',
+    ];
+
+    public function index(Request $request): JsonResponse
     {
+        Gate::authorize('viewAny', ResearchProject::class);
+        $userId = $request->user()->id;
+
         $projects = ResearchProject::query()
-            ->where('owner_id', request()->user()->id)
-            ->orWhereHas('members', fn ($query) => $query->where('user_id', request()->user()->id))
+            ->where('status', '!=', 'archived')
+            ->where(function (Builder $query) use ($userId): void {
+                $query->where('owner_id', $userId)
+                    ->orWhereHas('members', function (Builder $members) use ($userId): void {
+                        $members->where('user_id', $userId)
+                            ->whereNotNull('joined_at')
+                            ->whereIn('role', ResearchProjectPolicy::READ_ROLES);
+                    });
+            })
             ->latest()
-            ->paginate(20);
+            ->orderByDesc('id')
+            ->paginate(20)
+            ->through(fn (ResearchProject $project): array => $this->serializeProject($project));
+
         return response()->json($projects);
     }
 
-    /**
-     * Store a newly created resource in storage.
-     */
-    public function store(Request $request)
+    public function store(Request $request): JsonResponse
     {
-        $validated = $request->validate([
-            'title' => ['required', 'string', 'max:255'],
-            'description' => ['nullable', 'string', 'max:5000'],
-            'topic' => ['nullable', 'string', 'max:2000'],
-            'research_questions' => ['nullable', 'string', 'max:5000'],
-            'methodology' => ['nullable', 'string', 'max:255'],
-            'language' => ['nullable', 'in:en,km'],
-            'cloud_processing_allowed' => ['nullable', 'boolean'],
-        ]);
-        $project = $request->user()->ownedProjects()->create($validated);
-        $project->members()->create(['user_id' => $request->user()->id, 'role' => 'owner', 'joined_at' => now()]);
-        return response()->json($project, 201);
+        Gate::authorize('create', ResearchProject::class);
+        $validated = $request->validate($this->rules(true));
+
+        $project = DB::transaction(function () use ($request, $validated): ResearchProject {
+            $project = $request->user()->ownedProjects()->create(array_merge([
+                'language' => 'en',
+                'status' => 'draft',
+                'visibility' => 'private',
+                'cloud_processing_allowed' => false,
+            ], $validated));
+            $project->members()->create([
+                'user_id' => $request->user()->id,
+                'role' => 'owner',
+                'joined_at' => now(),
+            ]);
+
+            return $project->refresh();
+        });
+
+        return response()->json($this->serializeProject($project), 201);
     }
 
-    /**
-     * Display the specified resource.
-     */
-    public function show(ResearchProject $project)
+    public function show(ResearchProject $project): JsonResponse
     {
+        abort_if($project->status === 'archived', 404);
         Gate::authorize('view', $project);
-        return response()->json($project->load(['documents:id,project_id,title,processing_status,page_count,uuid,created_at']));
+
+        return response()->json($this->serializeProject($project));
     }
 
-    /**
-     * Update the specified resource in storage.
-     */
-    public function update(Request $request, ResearchProject $project)
+    public function update(Request $request, ResearchProject $project): JsonResponse
     {
+        abort_if($project->status === 'archived', 404);
         Gate::authorize('update', $project);
-        $validated = $request->validate([
-            'title' => ['sometimes', 'required', 'string', 'max:255'],
+        if (array_key_exists('cloud_processing_allowed', $request->all())) {
+            Gate::authorize('updateCloudConsent', $project);
+        }
+
+        $project->update($request->validate($this->rules(false)));
+
+        return response()->json($this->serializeProject($project->refresh()));
+    }
+
+    public function destroy(ResearchProject $project): JsonResponse
+    {
+        abort_if($project->status === 'archived', 404);
+        Gate::authorize('delete', $project);
+        // Preserve dependent research until the private document lifecycle is implemented.
+        abort_if($project->documents()->withTrashed()->exists()
+            || Conversation::where('project_id', $project->id)->exists(), 409,
+            'Projects containing research data cannot be deleted yet.');
+        $project->delete();
+
+        return response()->json(['deleted' => true]);
+    }
+
+    private function rules(bool $creating): array
+    {
+        return [
+            'title' => $creating ? ['required', 'string', 'max:255'] : ['sometimes', 'required', 'string', 'max:255'],
             'description' => ['sometimes', 'nullable', 'string', 'max:5000'],
             'topic' => ['sometimes', 'nullable', 'string', 'max:2000'],
-            'status' => ['sometimes', 'in:draft,planning,in_progress,under_review,revision_required,completed,archived'],
-            'language' => ['sometimes', 'in:en,km'],
-            'cloud_processing_allowed' => ['sometimes', 'boolean'],
-        ]);
-        $project->update($validated);
-        return response()->json($project);
+            'objectives' => ['sometimes', 'nullable', 'string', 'max:5000'],
+            'research_questions' => ['sometimes', 'nullable', 'string', 'max:5000'],
+            'methodology' => ['sometimes', 'nullable', 'string', 'max:255'],
+            'language' => ['sometimes', 'required', 'in:en,km'],
+            'cloud_processing_allowed' => ['sometimes', 'required', 'boolean'],
+            'owner_id' => ['missing'],
+            'visibility' => ['missing'],
+            'status' => ['missing'],
+            'uuid' => ['missing'],
+            'id' => ['missing'],
+            'deleted_at' => ['missing'],
+        ];
     }
 
-    /**
-     * Remove the specified resource from storage.
-     */
-    public function destroy(ResearchProject $project)
+    private function serializeProject(ResearchProject $project): array
     {
-        Gate::authorize('delete', $project);
-        $project->delete();
-        return response()->json(['deleted' => true]);
+        return array_intersect_key($project->attributesToArray(), array_flip(self::RESPONSE_FIELDS));
     }
 }

@@ -4,69 +4,63 @@ namespace App\Policies;
 
 use App\Models\ResearchProject;
 use App\Models\User;
-use Illuminate\Auth\Access\Response;
 
 class ResearchProjectPolicy
 {
-    private function hasAccess(User $user, ResearchProject $project): bool
-    {
-        return $project->owner_id === $user->id
-            || $project->members()->where('user_id', $user->id)->exists();
-    }
-    /**
-     * Determine whether the user can view any models.
-     */
+    public const READ_ROLES = ['owner', 'editor', 'viewer', 'supervisor'];
+
     public function viewAny(User $user): bool
     {
         return true;
     }
 
-    /**
-     * Determine whether the user can view the model.
-     */
     public function view(User $user, ResearchProject $researchProject): bool
     {
-        return $this->hasAccess($user, $researchProject);
+        return ! $researchProject->trashed() && ($this->isOwner($user, $researchProject)
+            || $this->hasActiveRole($user, $researchProject, self::READ_ROLES));
     }
 
-    /**
-     * Determine whether the user can create models.
-     */
     public function create(User $user): bool
     {
         return true;
     }
 
-    /**
-     * Determine whether the user can update the model.
-     */
     public function update(User $user, ResearchProject $researchProject): bool
     {
-        return $researchProject->owner_id === $user->id
-            || $researchProject->members()->where('user_id', $user->id)->whereIn('role', ['owner', 'editor'])->exists();
+        return ! $researchProject->trashed() && ($this->isOwner($user, $researchProject)
+            || $this->hasActiveRole($user, $researchProject, ['editor']));
     }
 
-    /**
-     * Determine whether the user can delete the model.
-     */
+    public function updateCloudConsent(User $user, ResearchProject $researchProject): bool
+    {
+        return ! $researchProject->trashed() && $this->isOwner($user, $researchProject);
+    }
+
     public function delete(User $user, ResearchProject $researchProject): bool
     {
-        return $researchProject->owner_id === $user->id;
+        return ! $researchProject->trashed() && $this->isOwner($user, $researchProject);
     }
 
-    /**
-     * Determine whether the user can restore the model.
-     */
     public function restore(User $user, ResearchProject $researchProject): bool
     {
         return false;
     }
 
-    /**
-     * Determine whether the user can permanently delete the model.
-     */
     public function forceDelete(User $user, ResearchProject $researchProject): bool
     {
         return false;
+    }
+
+    private function isOwner(User $user, ResearchProject $project): bool
+    {
+        return $project->owner_id === $user->id;
+    }
+
+    private function hasActiveRole(User $user, ResearchProject $project, array $roles): bool
+    {
+        return $project->members()->where('user_id', $user->id)
+            ->whereNotNull('joined_at')
+            ->whereIn('role', $roles)
+            ->exists();
     }
 }
