@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\ResearchProject;
+use App\Models\Conversation;
 use App\Policies\ResearchProjectPolicy;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
@@ -25,6 +26,7 @@ class ResearchProjectController extends Controller
         $userId = $request->user()->id;
 
         $projects = ResearchProject::query()
+            ->where('status', '!=', 'archived')
             ->where(function (Builder $query) use ($userId): void {
                 $query->where('owner_id', $userId)
                     ->orWhereHas('members', function (Builder $members) use ($userId): void {
@@ -67,6 +69,7 @@ class ResearchProjectController extends Controller
 
     public function show(ResearchProject $project): JsonResponse
     {
+        abort_if($project->status === 'archived', 404);
         Gate::authorize('view', $project);
 
         return response()->json($this->serializeProject($project));
@@ -74,6 +77,7 @@ class ResearchProjectController extends Controller
 
     public function update(Request $request, ResearchProject $project): JsonResponse
     {
+        abort_if($project->status === 'archived', 404);
         Gate::authorize('update', $project);
         if (array_key_exists('cloud_processing_allowed', $request->all())) {
             Gate::authorize('updateCloudConsent', $project);
@@ -86,7 +90,12 @@ class ResearchProjectController extends Controller
 
     public function destroy(ResearchProject $project): JsonResponse
     {
+        abort_if($project->status === 'archived', 404);
         Gate::authorize('delete', $project);
+        // Preserve dependent research until the private document lifecycle is implemented.
+        abort_if($project->documents()->withTrashed()->exists()
+            || Conversation::where('project_id', $project->id)->exists(), 409,
+            'Projects containing research data cannot be deleted yet.');
         $project->delete();
 
         return response()->json(['deleted' => true]);
