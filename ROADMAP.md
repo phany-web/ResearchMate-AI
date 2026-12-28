@@ -9,7 +9,7 @@ Progress is measured against verified acceptance gates, not an estimated percent
 | 3. Project initialization | Fresh Windows Docker setup, migrations, Laravel–FastAPI communication and CI | In progress |
 | 4. Authentication and dashboard | Secure sign-in, reset, roles, database-backed dashboard | Partial: verified auth and project dashboard in draft foundation |
 | 5. Research project management | Private CRUD, member roles, chapters and milestones | Partial: private project CRUD, create/list UI verified in PR #6; membership/chapters/milestones pending |
-| 6. Document management | Authorized private upload, extraction, page preview, deletion and retries | Draft models in PR #1 |
+| 6. Document management | Authorized private upload, extraction, page preview, deletion and retries | Partial: private PDF upload/list/download tested in PR #8; extraction/deletion pending |
 | 7. AI provider integration | Real configured provider, local-only default, honest provider states | Pending |
 | 8. RAG and vector search | Expected passage retrieval with cross-project isolation | Pending |
 | 9. AI chat with PDF and citations | Grounded answers open the correct physical PDF page | Pending |
