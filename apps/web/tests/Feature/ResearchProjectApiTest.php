@@ -222,7 +222,8 @@ class ResearchProjectApiTest extends TestCase
         $this->deleteJson($this->url($project))->assertConflict();
         $this->assertNotSoftDeleted($project);
         $this->assertNotSoftDeleted($document);
-        $this->getJson($this->url($project).'/documents')->assertNotFound();
+        $this->getJson($this->url($project).'/documents')->assertOk()->assertJsonCount(1, 'data')
+            ->assertJsonMissingPath('data.0.storage_path');
     }
 
     public function test_project_and_owner_membership_are_created_atomically(): void
