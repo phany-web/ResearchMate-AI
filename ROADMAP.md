@@ -6,7 +6,7 @@ Progress is measured against verified acceptance gates, not an estimated percent
 |---|---|---|
 | 1. Analysis and planning | Requirements, priorities, risks, tasks and acceptance criteria reviewed | Draft |
 | 2. System design and UI/UX | Reviewed architecture, ERD, API contracts, navigation and bilingual design | Draft |
-| 3. Project initialization | Fresh Windows Docker setup, migrations, Laravel–FastAPI communication and CI | In progress |
+| 3. Project initialization | Fresh Windows Docker setup, migrations, Laravel–FastAPI communication and CI | Partial: Linux Compose end-to-end infrastructure and persistence verified in PR #11; Windows 11 startup unverified |
 | 4. Authentication and dashboard | Secure sign-in, reset, roles, database-backed dashboard | Partial: verified auth and project dashboard in draft foundation |
 | 5. Research project management | Private CRUD, member roles, chapters and milestones | Partial: private project CRUD, create/list UI verified in PR #6; membership/chapters/milestones pending |
 | 6. Document management | Authorized private upload, extraction, page preview, deletion and retries | Partial: private PDF upload/list/download tested in PR #8; extraction/deletion pending |
