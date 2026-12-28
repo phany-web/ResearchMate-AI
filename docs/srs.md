@@ -21,7 +21,10 @@ ResearchMate AI is an English/Khmer academic research workspace for university s
 | FR09 | Khmer/English | Accessible localization, tested multilingual retrieval, OCR and document export |
 | FR10 | Writing studio | Evidence-linked literature matrix and gap suggestions, revision history and export |
 | FR11 | Supervision | Submit immutable chapter version, feedback, revise and resubmit with scoped access |
-| NFR01 | Privacy | Secure sessions, validation, sanitized output, private storage; no secrets or private text in default logs |
+| FR12 | Collaboration | Scoped invitations, discussions, tasks, notifications and edit conflict detection; revoked members denied |
+| FR13 | Analytics and reports | Role-scoped student, supervisor and admin metrics and exports verified against real records |
+| FR14 | Administration | Authorized institution/user/provider/usage/job settings and auditable privileged actions; no automatic private-document access |
+| NFR01 | Privacy | Secure sessions, CSRF and rate limits, validation, sanitized output, encrypted stored credentials, private storage and audited privileged changes. Treat document text as untrusted; no secrets or private text in default logs. |
 | NFR02 | Reliability | Bounded timeouts, background processing, health checks, documented clean install and restore |
 | NFR03 | Quality | Automated tests, CI, permission/negative cases, accessible keyboard and responsive layouts |
 
