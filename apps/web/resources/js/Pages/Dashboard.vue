@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout.vue';
-import { Head } from '@inertiajs/vue3';
+import { Head, Link } from '@inertiajs/vue3';
 import { computed, onMounted, ref } from 'vue';
 
 type Locale = 'en' | 'km';
@@ -165,6 +165,7 @@ onMounted(() => { if (document.documentElement.lang.startsWith('km')) { locale.v
                                 <p class="mt-4 text-xs text-gray-700">{{ t.language }}: {{ project.language === 'km' ? t.khmer : t.english }}</p>
                                 <p class="mt-2 text-xs" :class="project.cloud_processing_allowed ? 'text-amber-800' : 'text-green-800'">{{ project.cloud_processing_allowed ? t.cloudAllowed : t.localOnly }}</p>
                                 <p class="mt-2 text-xs text-gray-500">{{ t.updated }}: <time :datetime="project.updated_at">{{ formatDate(project.updated_at) }}</time></p>
+                                <Link :href="'/projects/'+encodeURIComponent(project.uuid)+'/documents'" class="mt-4 inline-block rounded border px-3 py-2 font-medium text-indigo-700 focus-visible:ring-2">{{ locale === 'km' ? 'ឯកសារស្រាវជ្រាវ' : 'Research documents' }}</Link>
                             </li>
                         </ul>
                         <nav v-if="lastPage > 1" :aria-label="t.list" class="flex flex-wrap justify-between gap-3 rounded-xl border bg-white p-4">

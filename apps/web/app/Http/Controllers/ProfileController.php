@@ -3,10 +3,16 @@
 namespace App\Http\Controllers;
 
 use App\Http\Requests\ProfileUpdateRequest;
+use App\Models\Conversation;
+use App\Models\Document;
+use App\Models\ResearchProject;
+use App\Models\User;
 use Illuminate\Contracts\Auth\MustVerifyEmail;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 use Illuminate\Support\Facades\Redirect;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -51,9 +57,19 @@ class ProfileController extends Controller
 
         $user = $request->user();
 
-        Auth::logout();
+        DB::transaction(function () use ($user): void {
+            $locked = User::whereKey($user->id)->lockForUpdate()->firstOrFail();
+            if (ResearchProject::withTrashed()->where('owner_id', $locked->id)->exists()
+                || Document::withTrashed()->where('uploaded_by', $locked->id)->exists()
+                || Conversation::where('user_id', $locked->id)->exists()) {
+                throw ValidationException::withMessages([
+                    'password' => 'This account has associated research data. Account deletion requires a safe data-retention workflow.',
+                ]);
+            }
 
-        $user->delete();
+            Auth::logout();
+            $locked->delete();
+        });
 
         $request->session()->invalidate();
         $request->session()->regenerateToken();

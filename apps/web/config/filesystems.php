@@ -32,7 +32,7 @@ return [
         'private' => [
             'driver' => 'local',
             'root' => storage_path('app/private'),
-            'throw' => false,
+            'throw' => true,
             'report' => false,
         ],
 

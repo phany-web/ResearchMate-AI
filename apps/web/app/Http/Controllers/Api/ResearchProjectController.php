@@ -40,7 +40,7 @@ class ResearchProjectController extends Controller
             ->paginate(20)
             ->through(fn (ResearchProject $project): array => $this->serializeProject($project));
 
-        return response()->json($projects);
+        return response()->json($projects)->header('Cache-Control', 'private, no-store');
     }
 
     public function store(Request $request): JsonResponse
@@ -64,7 +64,7 @@ class ResearchProjectController extends Controller
             return $project->refresh();
         });
 
-        return response()->json($this->serializeProject($project), 201);
+        return response()->json($this->serializeProject($project), 201)->header('Cache-Control', 'private, no-store');
     }
 
     public function show(ResearchProject $project): JsonResponse
@@ -72,7 +72,7 @@ class ResearchProjectController extends Controller
         abort_if($project->status === 'archived', 404);
         Gate::authorize('view', $project);
 
-        return response()->json($this->serializeProject($project));
+        return response()->json($this->serializeProject($project))->header('Cache-Control', 'private, no-store');
     }
 
     public function update(Request $request, ResearchProject $project): JsonResponse
@@ -85,18 +85,22 @@ class ResearchProjectController extends Controller
 
         $project->update($request->validate($this->rules(false)));
 
-        return response()->json($this->serializeProject($project->refresh()));
+        return response()->json($this->serializeProject($project->refresh()))->header('Cache-Control', 'private, no-store');
     }
 
     public function destroy(ResearchProject $project): JsonResponse
     {
-        abort_if($project->status === 'archived', 404);
-        Gate::authorize('delete', $project);
-        // Preserve dependent research until the private document lifecycle is implemented.
-        abort_if($project->documents()->withTrashed()->exists()
-            || Conversation::where('project_id', $project->id)->exists(), 409,
-            'Projects containing research data cannot be deleted yet.');
-        $project->delete();
+        DB::transaction(function () use ($project): void {
+            $locked = ResearchProject::whereKey($project->id)->lockForUpdate()->firstOrFail();
+            abort_if($locked->status === 'archived', 404);
+            Gate::authorize('delete', $locked);
+
+            // Coordinate with upload and preserve dependent research data.
+            abort_if($locked->documents()->withTrashed()->exists()
+                || Conversation::where('project_id', $locked->id)->exists(), 409,
+                'Projects containing research data cannot be deleted yet.');
+            $locked->delete();
+        });
 
         return response()->json(['deleted' => true]);
     }
